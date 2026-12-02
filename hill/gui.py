@@ -1,5 +1,5 @@
 """Modern Graphical User Interface (Tkinter) for Hill Cipher & Known-Plaintext Cryptanalysis."""
-import json
+from datetime import datetime
 from pathlib import Path
 import subprocess
 import sys
@@ -44,6 +44,144 @@ def format_matrix_block(M) -> str:
     return "\n".join("  │ " + "  ".join(f"{v:2d}" for v in row) + " │" for row in M)
 
 
+def _pdf_escape(text: str) -> str:
+    """Escape text for PDF Type1 Latin-1/WinAnsi string literals."""
+    sanitized = (
+        text.replace("—", "-")
+        .replace("–", "-")
+        .replace("’", "'")
+        .replace("×", "x")
+        .replace("⁻¹", "^(-1)")
+        .replace("│", "|")
+        .replace("•", "-")
+        .replace("✓", "[OK]")
+        .replace("✕", "[X]")
+    )
+    raw = sanitized.encode("latin-1", errors="replace").decode("latin-1")
+    return raw.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def export_attack_diagnostic_pdf(filepath: str, res, n: int, plain_txt: str, cipher_txt: str):
+    """Generate a clean, standalone, zero-dependency PDF 1.4 diagnostic report."""
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lines_spec = []
+
+    def add_line(txt: str, font: str = "F1", size: int = 10, leading: int = 15, color=(0.06, 0.09, 0.16)):
+        lines_spec.append((txt, font, size, leading, color))
+
+    # Title & Header
+    add_line("HILL CIPHER CRYPTANALYSIS STUDIO - Z/26Z", "F2", 15, 20, (0.06, 0.09, 0.16))
+    add_line("Rapport de Diagnostic : Attaque a Clair Connu (KPA)", "F2", 12, 18, (0.15, 0.39, 0.92))
+    add_line(f"Date de generation : {timestamp}   |   Dimension : n = {n}", "F1", 9, 16, (0.39, 0.45, 0.55))
+    add_line("-" * 82, "F3", 9, 14, (0.80, 0.84, 0.88))
+
+    # Verdict
+    status_color = (0.09, 0.40, 0.20) if res.status == "KEY_RECOVERED" else (0.60, 0.11, 0.11)
+    add_line(f"STATUT DE L'ATTAQUE : {res.status}", "F2", 11, 16, status_color)
+    add_line(f"Combinaisons de blocs testees : {res.combinations_tested}", "F1", 10, 16)
+    add_line(f"Diagnostic : {res.explanation}", "F1", 10, 18)
+
+    # Intercepted pairs
+    add_line("1. Couples Clair / Chiffre Interceptes", "F2", 11, 16, (0.06, 0.09, 0.16))
+    add_line(f"Texte clair connu (P)        : {plain_txt[:64]}{'...' if len(plain_txt) > 64 else ''}", "F3", 9, 14)
+    add_line(f"Texte chiffre intercepte (C) : {cipher_txt[:64]}{'...' if len(cipher_txt) > 64 else ''}", "F3", 9, 18)
+
+    # Rejected selections
+    if res.rejected_reasons:
+        add_line("2. Selections Rejetees (gcd(det(P), 26) != 1)", "F2", 11, 16, (0.06, 0.09, 0.16))
+        for reason in res.rejected_reasons[:18]:
+            add_line(f"  - {reason}", "F3", 9, 13, (0.35, 0.35, 0.35))
+        if len(res.rejected_reasons) > 18:
+            add_line(f"  ... ({len(res.rejected_reasons) - 18} autres combinaisons rejetees)", "F3", 9, 14)
+        add_line("", "F1", 10, 8)
+
+    # Selected P matrix
+    if res.P_matrix is not None:
+        add_line(
+            f"3. Sous-Matrice P Retenue (indices {res.selected_indices}, det(P)={res.det_P}, gcd={res.gcd_det_26})",
+            "F2",
+            11,
+            16,
+            (0.06, 0.09, 0.16),
+        )
+        for row in res.P_matrix:
+            add_line("    | " + "  ".join(f"{v:2d}" for v in row) + " |", "F3", 10, 14)
+        add_line("", "F1", 10, 8)
+
+    # Recovered K matrix
+    if res.recovered_key is not None:
+        add_line("4. Matrice Secrete K Retrouvee (K = C x P^(-1) mod 26)", "F2", 11, 16, (0.09, 0.40, 0.20))
+        for row in res.recovered_key:
+            add_line("    | " + "  ".join(f"{v:2d}" for v in row) + " |", "F3", 10, 14, (0.09, 0.40, 0.20))
+
+    # Build PDF pages (A4: 595 x 842 pt)
+    pages_streams = []
+    current_ops = []
+    y = 790
+    for txt, font, size, leading, (r, g, b) in lines_spec:
+        if y < 60:
+            pages_streams.append("\n".join(current_ops))
+            current_ops = []
+            y = 790
+        esc = _pdf_escape(txt)
+        current_ops.append(f"BT /{font} {size} Tf {r:.2f} {g:.2f} {b:.2f} rg 50 {y} Td ({esc}) Tj ET")
+        y -= leading
+    if current_ops:
+        pages_streams.append("\n".join(current_ops))
+
+    # Assemble PDF objects
+    objects = []
+    # 1: Catalog, 2: Pages, 3: Helvetica, 4: Helvetica-Bold, 5: Courier
+    objects.append("<< /Type /Catalog /Pages 2 0 R >>")
+    page_ids = []
+    next_id = 6
+    page_objs = []
+    for stream_text in pages_streams:
+        stream_bytes = stream_text.encode("latin-1")
+        page_id = next_id
+        content_id = next_id + 1
+        next_id += 2
+        page_ids.append(f"{page_id} 0 R")
+        page_objs.append(
+            (
+                page_id,
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+                f"/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> "
+                f"/Contents {content_id} 0 R >>",
+            )
+        )
+        page_objs.append(
+            (
+                content_id,
+                f"<< /Length {len(stream_bytes)} >>\nstream\n{stream_text}\nendstream",
+            )
+        )
+
+    objects.append(f"<< /Type /Pages /Kids [{' '.join(page_ids)}] /Count {len(page_ids)} >>")
+    objects.append("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    objects.append("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>")
+    objects.append("<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>")
+    for _, obj_body in page_objs:
+        objects.append(obj_body)
+
+    pdf_chunks = [b"%PDF-1.4\n"]
+    offsets = [0]
+    for idx, obj in enumerate(objects, start=1):
+        offsets.append(sum(len(c) for c in pdf_chunks))
+        pdf_chunks.append(f"{idx} 0 obj\n{obj}\nendobj\n".encode("latin-1"))
+
+    xref_offset = sum(len(c) for c in pdf_chunks)
+    xref_lines = [f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n"]
+    for off in offsets[1:]:
+        xref_lines.append(f"{off:010d} 00000 n \n")
+    pdf_chunks.append("".join(xref_lines).encode("latin-1"))
+    pdf_chunks.append(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n".encode("latin-1")
+    )
+
+    Path(filepath).write_bytes(b"".join(pdf_chunks))
+
+
 class HillCipherGUI(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -53,6 +191,7 @@ class HillCipherGUI(tk.Tk):
         self.configure(bg=BG_APP)
 
         self.current_key = None
+        self.is_key_verified = False
         self.last_attack_result = None
         self.matrix_entries = []
         self._photo_ref = None
@@ -224,7 +363,7 @@ class HillCipherGUI(tk.Tk):
         ttk.Label(head, text="Clés & Chiffrement Hill", style="PageTitle.TLabel").pack(anchor="w")
         ttk.Label(
             head,
-            text="Générez une matrice inversible dans GL_n(Z/26Z), vérifiez ses invariants et chiffrez un message.",
+            text="1. Choisissez n   2. Générez ou saisissez une matrice K   3. Cliquez sur « Vérifier saisie » pour contrôler sa validité.",
             style="PageSub.TLabel",
         ).pack(anchor="w")
 
@@ -237,7 +376,7 @@ class HillCipherGUI(tk.Tk):
         card_k_outer, card_k = self._create_card(
             top_row,
             "Matrice Secrète K (n × n)",
-            "Modifiez les cellules directement ou générez une clé aléatoire reproductible.",
+            "Graine vide = clé différente à chaque clic | Graine entière (ex: 42) = clé reproductible.",
         )
         card_k_outer.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
 
@@ -248,14 +387,14 @@ class HillCipherGUI(tk.Tk):
         self.var_n_cipher = tk.IntVar(value=3)
         cb_n = ttk.Combobox(toolbar, textvariable=self.var_n_cipher, values=[2, 3, 4, 5, 6], width=4, state="readonly")
         cb_n.pack(side="left", padx=(6, 14))
-        cb_n.bind("<<ComboboxSelected>>", lambda _e: self._on_generate_key())
+        cb_n.bind("<<ComboboxSelected>>", lambda _e: self._on_dimension_changed())
 
         ttk.Label(toolbar, text="Graine :", style="FieldLabel.TLabel").pack(side="left")
-        self.var_seed_cipher = tk.StringVar(value="42")
+        self.var_seed_cipher = tk.StringVar(value="")
         ttk.Entry(toolbar, textvariable=self.var_seed_cipher, width=8).pack(side="left", padx=(6, 14))
 
-        ttk.Button(toolbar, text="Générer clé", style="Primary.TButton", command=self._on_generate_key).pack(side="left", padx=(0, 6))
-        ttk.Button(toolbar, text="Vérifier saisie", style="Secondary.TButton", command=self._on_validate_manual_key).pack(side="left")
+        ttk.Button(toolbar, text="Générer clé", style="Secondary.TButton", command=self._on_generate_key).pack(side="left", padx=(0, 6))
+        ttk.Button(toolbar, text="Vérifier saisie", style="Primary.TButton", command=self._on_validate_manual_key).pack(side="left")
 
         self.matrix_grid_wrap = tk.Frame(card_k, bg=BG_SUBTLE, highlightbackground=BORDER_COLOR, highlightthickness=1, padx=14, pady=12)
         self.matrix_grid_wrap.pack(fill="x")
@@ -338,7 +477,31 @@ class HillCipherGUI(tk.Tk):
             command=self._on_transfer_to_attack,
         ).pack(side="right")
 
-        self._on_generate_key()
+        self._on_dimension_changed()
+
+    def _on_dimension_changed(self):
+        n = int(self.var_n_cipher.get())
+        self.current_key = None
+        self.is_key_verified = False
+        empty_grid = [[0 for _ in range(n)] for _ in range(n)]
+        self._render_matrix_grid(empty_grid)
+        self._reset_key_diagnostics(n, "EN ATTENTE D'ACTION")
+
+    def _reset_key_diagnostics(self, n: int, badge_text: str, is_warn: bool = False):
+        bg = WARN_BG if is_warn else "#E2E8F0"
+        fg = WARN_FG if is_warn else TEXT_PRIMARY
+        self.badge_key_status.configure(text=badge_text, bg=bg, fg=fg)
+        self.lbl_key_metrics.configure(
+            text=(
+                f"Dimension        : {n} × {n}\n"
+                "det(K) dans Z    : —\n"
+                "det(K) mod 26    : —\n"
+                "gcd(det(K), 26)  : —\n"
+                "Inversible mod 2 : —\n"
+                "Inversible mod 13: —\n\n"
+                "Cliquez sur « Vérifier saisie » pour\ncalculer les invariants et valider."
+            )
+        )
 
     def _render_matrix_grid(self, K):
         for widget in self.matrix_grid_frame.winfo_children():
@@ -359,11 +522,16 @@ class HillCipherGUI(tk.Tk):
                     bd=1,
                 )
                 e.insert(0, str(K[r][c]))
-                e.bind("<FocusOut>", lambda _e: self._sync_manual_key_silent())
-                e.bind("<Return>", lambda _e: self._on_validate_manual_key())
+                e.bind("<KeyRelease>", lambda _e: self._mark_key_unverified())
                 e.grid(row=r, column=c, padx=4, pady=4, ipady=4)
                 row_entries.append(e)
             self.matrix_entries.append(row_entries)
+
+    def _mark_key_unverified(self):
+        self.current_key = None
+        self.is_key_verified = False
+        n = int(self.var_n_cipher.get())
+        self._reset_key_diagnostics(n, "● EN ATTENTE DE VÉRIFICATION", is_warn=True)
 
     def _read_matrix_grid(self):
         n = int(self.var_n_cipher.get())
@@ -375,14 +543,6 @@ class HillCipherGUI(tk.Tk):
                 row.append(int(val_str) % 26)
             K.append(row)
         return K
-
-    def _sync_manual_key_silent(self):
-        try:
-            K = self._read_matrix_grid()
-            self.current_key = K
-            self._update_key_diagnostics(K)
-        except Exception:
-            self.badge_key_status.configure(text="⚠ SAISIE INCOMPLÈTE", bg=WARN_BG, fg=WARN_FG)
 
     def _update_key_diagnostics(self, K):
         det = determinant(K)
@@ -410,28 +570,34 @@ class HillCipherGUI(tk.Tk):
             seed_txt = self.var_seed_cipher.get().strip()
             seed = int(seed_txt) if seed_txt else None
             K = generate_valid_key(n, seed=seed)
-            self.current_key = K
+            self.current_key = None
+            self.is_key_verified = False
             self._render_matrix_grid(K)
-            self._update_key_diagnostics(K)
+            # Do NOT auto-validate: require user to click "Vérifier saisie"
+            self._reset_key_diagnostics(n, "● MATRICE GÉNÉRÉE — CLIQUEZ SUR « VÉRIFIER SAISIE »", is_warn=True)
         except Exception as e:
-            messagebox.showerror("Erreur", str(e))
+            messagebox.showerror("Erreur de génération", f"Vérifiez que la graine est un entier valide.\n({e})")
 
     def _on_validate_manual_key(self):
         try:
             K = self._read_matrix_grid()
             self.current_key = K
+            self.is_key_verified = True
             self._render_matrix_grid(K)
             self._update_key_diagnostics(K)
         except Exception as e:
             messagebox.showerror("Saisie invalide", f"Vérifiez que toutes les cases contiennent des entiers.\n({e})")
 
+    def _require_verified_valid_key(self):
+        if not self.is_key_verified or self.current_key is None:
+            raise ValueError("Veuillez d'abord cliquer sur « Vérifier saisie » pour valider la matrice K.")
+        if not is_invertible_mod(self.current_key, 26):
+            raise ValueError("La matrice K n'est pas inversible modulo 26 (gcd(det(K), 26) ≠ 1).")
+        return self.current_key
+
     def _on_encrypt(self):
         try:
-            K = self._read_matrix_grid()
-            self.current_key = K
-            self._update_key_diagnostics(K)
-            if not is_invertible_mod(K, 26):
-                raise ValueError("La matrice K n'est pas inversible modulo 26.")
+            K = self._require_verified_valid_key()
             pt = self.txt_plain.get("1.0", "end").strip()
             if not normalize_text(pt):
                 raise ValueError("Saisissez au moins une lettre alphabétique dans le texte d'entrée.")
@@ -442,11 +608,7 @@ class HillCipherGUI(tk.Tk):
 
     def _on_decrypt(self):
         try:
-            K = self._read_matrix_grid()
-            self.current_key = K
-            self._update_key_diagnostics(K)
-            if not is_invertible_mod(K, 26):
-                raise ValueError("La matrice K n'est pas inversible modulo 26.")
+            K = self._require_verified_valid_key()
             ct = self.txt_plain.get("1.0", "end").strip()
             if not normalize_text(ct):
                 raise ValueError("Saisissez au moins une lettre alphabétique dans le texte d'entrée.")
@@ -465,12 +627,7 @@ class HillCipherGUI(tk.Tk):
 
     def _on_transfer_to_attack(self):
         try:
-            K = self._read_matrix_grid()
-            self.current_key = K
-            self._update_key_diagnostics(K)
-            if not is_invertible_mod(K, 26):
-                raise ValueError("La matrice K doit être inversible modulo 26.")
-
+            K = self._require_verified_valid_key()
             pt_raw = normalize_text(self.txt_plain.get("1.0", "end"))
             if not pt_raw:
                 raise ValueError("Saisissez un texte clair avant le transfert.")
@@ -488,8 +645,9 @@ class HillCipherGUI(tk.Tk):
             self.txt_att_plain.insert("1.0", pt_raw)
             self.txt_att_cipher.delete("1.0", "end")
             self.txt_att_cipher.insert("1.0", ct_raw)
+
+            self._reset_attack_output("Couples transférés depuis l'onglet 1. Cliquez sur « Lancer l'attaque à clair connu ».")
             self._select_page("attack")
-            self._on_run_attack()
         except Exception as e:
             messagebox.showerror("Transfert impossible", str(e))
 
@@ -505,14 +663,14 @@ class HillCipherGUI(tk.Tk):
         ttk.Label(head, text="Attaque à Clair Connu (Known-Plaintext Attack)", style="PageTitle.TLabel").pack(anchor="w")
         ttk.Label(
             head,
-            text="Reconstruction de K = C × P⁻¹ (mod 26) par sélection automatique de n blocs colonnes inversibles.",
+            text="Chargez un scénario ou saisissez des couples (P, C), puis cliquez sur « Lancer l'attaque à clair connu ».",
             style="PageSub.TLabel",
         ).pack(anchor="w")
 
         card_in_outer, card_in = self._create_card(
             page,
             "Couples Clair / Chiffré Interceptés",
-            "Utilisez les scénarios préconfigurés ci-dessous pour illustrer chaque cas mathématique lors de la soutenance.",
+            "Sélectionnez un scénario préconfiguré ou saisissez vos propres textes, puis lancez l'attaque.",
         )
         card_in_outer.pack(fill="x", pady=(0, 14))
 
@@ -553,7 +711,7 @@ class HillCipherGUI(tk.Tk):
         btn_row = ttk.Frame(card_in, style="Card.TFrame")
         btn_row.pack(fill="x", pady=(12, 0))
         ttk.Button(btn_row, text="Lancer l'attaque à clair connu", style="Primary.TButton", command=self._on_run_attack).pack(side="left")
-        ttk.Button(btn_row, text="Exporter le diagnostic (JSON)", style="Secondary.TButton", command=self._on_export_attack).pack(side="right")
+        ttk.Button(btn_row, text="Exporter le diagnostic (PDF)", style="Secondary.TButton", command=self._on_export_attack_pdf).pack(side="right")
 
         card_res_outer, card_res = self._create_card(
             page,
@@ -576,7 +734,12 @@ class HillCipherGUI(tk.Tk):
         self.txt_attack_log.pack(fill="both", expand=True)
 
         self._load_demo_nominal()
-        self._on_run_attack()
+
+    def _reset_attack_output(self, prompt_msg: str):
+        self.last_attack_result = None
+        self.badge_attack_status.configure(text="PRÊT — EN ATTENTE DE LANCEMENT", bg="#E2E8F0", fg=TEXT_PRIMARY)
+        self.lbl_attack_summary.configure(text="")
+        self._set_readonly_text(self.txt_attack_log, prompt_msg)
 
     def _load_demo_nominal(self):
         self.var_n_attack.set(3)
@@ -584,7 +747,11 @@ class HillCipherGUI(tk.Tk):
         self.txt_att_plain.insert("1.0", "ATTACKATDAWN")
         self.txt_att_cipher.delete("1.0", "end")
         self.txt_att_cipher.insert("1.0", "FKMFGULNCDPK")
-        self._on_run_attack()
+        self._reset_attack_output(
+            "Scénario 1 (Nominal, n=3) chargé.\n"
+            "Les 3 premiers blocs forment une matrice inversible mod 26 dès le premier essai.\n"
+            "Cliquez sur « Lancer l'attaque à clair connu » pour exécuter."
+        )
 
     def _load_demo_singular(self):
         self.var_n_attack.set(2)
@@ -595,7 +762,11 @@ class HillCipherGUI(tk.Tk):
         self.txt_att_plain.insert("1.0", pt)
         self.txt_att_cipher.delete("1.0", "end")
         self.txt_att_cipher.insert("1.0", ct)
-        self._on_run_attack()
+        self._reset_attack_output(
+            "Scénario 2 (Rejet singulier mod 2, n=2) chargé.\n"
+            "Les premières combinaisons ont det(P) = 0 ou det(P) = 2 (pair, non inversible mod 26).\n"
+            "Cliquez sur « Lancer l'attaque à clair connu » pour observer le rejet automatique."
+        )
 
     def _load_demo_ambiguous(self):
         self.var_n_attack.set(2)
@@ -606,7 +777,11 @@ class HillCipherGUI(tk.Tk):
         self.txt_att_plain.insert("1.0", pt)
         self.txt_att_cipher.delete("1.0", "end")
         self.txt_att_cipher.insert("1.0", ct)
-        self._on_run_attack()
+        self._reset_attack_output(
+            "Scénario 3 (Ambiguïté de rang, n=2) chargé.\n"
+            "Tous les blocs disponibles sont linéairement dépendants modulo 2 (rang_2 = 1 < 2).\n"
+            "Cliquez sur « Lancer l'attaque à clair connu » pour observer le diagnostic d'ambiguïté."
+        )
 
     def _on_run_attack(self):
         try:
@@ -655,28 +830,25 @@ class HillCipherGUI(tk.Tk):
         except Exception as e:
             messagebox.showerror("Erreur", str(e))
 
-    def _on_export_attack(self):
+    def _on_export_attack_pdf(self):
         if self.last_attack_result is None:
-            messagebox.showwarning("Aucun résultat", "Lancez d'abord une attaque.")
+            messagebox.showwarning("Aucun résultat", "Lancez d'abord une attaque avant d'exporter le rapport PDF.")
             return
-        path = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("JSON", "*.json")], initialfile="attack_result.json")
+        path = filedialog.asksaveasfilename(
+            defaultextension=".pdf",
+            filetypes=[("Document PDF", "*.pdf")],
+            initialfile="diagnostic_cryptanalyse_hill.pdf",
+        )
         if not path:
             return
-        res = self.last_attack_result
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "status": res.status,
-                    "recovered_key": res.recovered_key,
-                    "det_P": res.det_P,
-                    "gcd_det_26": res.gcd_det_26,
-                    "combinations_tested": res.combinations_tested,
-                    "explanation": res.explanation,
-                },
-                f,
-                indent=2,
-            )
-        messagebox.showinfo("Export réussi", f"Fichier enregistré :\n{path}")
+        try:
+            n = int(self.var_n_attack.get())
+            p_clean = normalize_text(self.txt_att_plain.get("1.0", "end"))
+            c_clean = normalize_text(self.txt_att_cipher.get("1.0", "end"))
+            export_attack_diagnostic_pdf(path, self.last_attack_result, n, p_clean, c_clean)
+            messagebox.showinfo("Export PDF réussi", f"Rapport de diagnostic PDF enregistré :\n{path}")
+        except Exception as e:
+            messagebox.showerror("Erreur d'export PDF", str(e))
 
     # -------------------------------------------------------------------------
     # PAGE 3: EXPERIMENTS & CHARTS
@@ -704,7 +876,7 @@ class HillCipherGUI(tk.Tk):
         self.var_exp_seed = tk.StringVar(value="42")
         ttk.Entry(bar, textvariable=self.var_exp_seed, width=7).pack(side="left", padx=(5, 12))
 
-        ttk.Label(bar, text="Répétitions :", style="FieldLabel.TLabel").pack(side="left")
+        ttk.Label(bar, text="Répétitions (essais/dim.) :", style="FieldLabel.TLabel").pack(side="left")
         self.var_exp_trials = tk.StringVar(value="100")
         ttk.Entry(bar, textvariable=self.var_exp_trials, width=7).pack(side="left", padx=(5, 14))
 
