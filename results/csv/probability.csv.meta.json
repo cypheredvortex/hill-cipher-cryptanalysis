@@ -1,0 +1,14 @@
+{
+  "timestamp_utc": "2026-12-02T14:04:30.133724+00:00",
+  "program_version": "1.0.0",
+  "experiment": "invertibility_probability",
+  "seed": 42,
+  "trials": 1000,
+  "dimensions": [
+    2,
+    3,
+    4,
+    5,
+    6
+  ]
+}

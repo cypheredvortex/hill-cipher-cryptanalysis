@@ -1,0 +1,14 @@
+{
+  "timestamp_utc": "2026-12-02T14:04:32.272946+00:00",
+  "program_version": "1.0.0",
+  "experiment": "performance_benchmarks",
+  "seed": 42,
+  "trials": 100,
+  "dimensions": [
+    2,
+    3,
+    4,
+    5,
+    6
+  ]
+}

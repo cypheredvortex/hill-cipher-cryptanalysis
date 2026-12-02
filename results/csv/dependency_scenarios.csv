@@ -1,0 +1,7 @@
+scenario,det_Z,gcd_det_26,rank_mod_2,rank_mod_13,classification,attack_status
+1_invertible_mod_26,1,1,2,2,INVERTIBLE_MOD_26,KEY_RECOVERED
+2_indep_Z_not_mod_26,2,2,1,2,DEPENDENT_MOD_2_ONLY,AMBIGUOUS_KEY
+3_dependent_mod_2,2,2,1,2,DEPENDENT_MOD_2_ONLY,AMBIGUOUS_KEY
+4_dependent_mod_13,0,26,1,1,DEPENDENT_OVER_Z,AMBIGUOUS_KEY
+5_dependent_mod_26,0,26,1,1,DEPENDENT_OVER_Z,AMBIGUOUS_KEY
+6_insufficient_single_block,N/A,N/A,1,1,UNDERDETERMINED_SYSTEM,INSUFFICIENT_INFO

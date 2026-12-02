@@ -1,0 +1,8 @@
+{
+  "timestamp_utc": "2026-12-02T14:04:31.068104+00:00",
+  "program_version": "1.0.0",
+  "experiment": "pairs_needed_uniform",
+  "seed": 42,
+  "trials": 100,
+  "max_pairs": 20
+}

@@ -1,0 +1,8 @@
+{
+  "status": "AMBIGUOUS_KEY",
+  "recovered_key": null,
+  "det_P": null,
+  "gcd_det_26": null,
+  "combinations_tested": 4,
+  "explanation": "No invertible submatrix exists: global rank mod 2 is 2/3 and rank mod 13 is 2/3. Multiple keys modulo 26 remain compatible (key space ambiguity of factor 2^1 * 13^1)."
+}
